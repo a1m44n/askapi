@@ -1,0 +1,139 @@
+#!/bin/bash
+
+build_json() {
+    local pairs=("$@")
+    local json="{"
+    local first=true
+
+    for pair in "${pairs[@]}"; do
+        local key="${pair%%=*}"
+        local value="${pair#*=}"
+
+        if [ "$first" = true ]; then
+            first=false
+        else
+            json+=","
+        fi
+
+        json+="\"$key\":\"$value\""
+    done
+
+    json+="}"
+    echo "$json"
+}
+
+send_request() {
+    local method="$1"
+    local url="$2"
+    local body="$3"
+
+    local RESPONSE_BODY
+    RESPONSE_BODY=$(mktemp)
+    local CURL_EXIT_CODE=0
+    local HTTP_STATUS
+
+    if [ -n "$body" ]; then
+        HTTP_STATUS=$(curl -s -X "$method" "$url" \
+            -H "Content-Type: application/json" \
+            -d "$body" \
+            -o "$RESPONSE_BODY" \
+            -w "%{http_code}" \
+            --max-time 5 || CURL_EXIT_CODE=$?)
+    else
+        HTTP_STATUS=$(curl -s -X "$method" "$url" \
+            -H "Content-Type: application/json" \
+            -o "$RESPONSE_BODY" \
+            -w "%{http_code}" \
+            --max-time 5 || CURL_EXIT_CODE=$?)
+    fi
+
+    echo ""
+
+    if [ "$CURL_EXIT_CODE" -eq 28 ]; then
+        echo "⏳ Warning: Server did not respond within 5 seconds."
+    elif [ "$HTTP_STATUS" -eq 000 ] && [ "$CURL_EXIT_CODE" -ne 0 ]; then
+        echo "❌ Error: Could not connect to $url"
+        echo "   Is your server running? (Curl exit code: $CURL_EXIT_CODE)"
+    elif [ "$HTTP_STATUS" -ge 200 ] && [ "$HTTP_STATUS" -lt 300 ]; then
+        echo "✅ Success (Status: $HTTP_STATUS)"
+        cat "$RESPONSE_BODY"
+    else
+        echo "⚠️  Server returned an error (Status: $HTTP_STATUS)"
+        cat "$RESPONSE_BODY"
+    fi
+
+    rm -f "$RESPONSE_BODY"
+    echo ""
+}
+
+while true; do
+
+    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    read -rp "🌐 Enter URL (e.g. http://localhost:5000/notes): " URL
+
+    if [ -z "$URL" ]; then
+        echo "❌ URL cannot be empty."
+        continue
+    fi
+
+    echo ""
+    echo "Select request method:"
+    echo "  1) GET"
+    echo "  2) POST"
+    echo "  3) PUT"
+    echo "  4) PATCH"
+    echo "  5) DELETE"
+    echo ""
+    read -rp "Enter number (1-5): " METHOD_CHOICE
+
+    case "$METHOD_CHOICE" in
+        1) METHOD="GET"    ;;
+        2) METHOD="POST"   ;;
+        3) METHOD="PUT"    ;;
+        4) METHOD="PATCH"  ;;
+        5) METHOD="DELETE" ;;
+        *)
+            echo "❌ Invalid choice. Please enter a number between 1 and 5."
+            continue
+            ;;
+    esac
+
+    BODY=""
+
+    if [[ "$METHOD" == "POST" || "$METHOD" == "PUT" || "$METHOD" == "PATCH" ]]; then
+        echo ""
+        echo "📦 Enter request body as key=value pairs (e.g. name=Alice age=30)."
+        echo "   One pair per line. Leave blank and press Enter when done."
+        echo ""
+
+        PAIRS=()
+        while true; do
+            read -rp "  key=value: " PAIR
+            [ -z "$PAIR" ] && break
+            if [[ "$PAIR" != *=* ]]; then
+                echo "  ⚠️  Invalid format — use key=value (e.g. title=Buy milk)"
+                continue
+            fi
+            PAIRS+=("$PAIR")
+        done
+
+        if [ "${#PAIRS[@]}" -gt 0 ]; then
+            BODY=$(build_json "${PAIRS[@]}")
+            echo ""
+            echo "  JSON body: $BODY"
+        else
+            echo "  (No body — sending empty request)"
+        fi
+    fi
+
+    echo ""
+    echo "🚀 Sending $METHOD → $URL ..."
+    send_request "$METHOD" "$URL" "$BODY"
+
+    read -rp "🔁 Make another request? (y/n): " AGAIN
+    echo ""
+    [[ "$AGAIN" =~ ^[Yy]$ ]] || break
+
+done
+
+echo "👋 Bye!"
